@@ -1,0 +1,64 @@
+/* ==========================================
+   1. Base Reset & Smooth Scroll
+   ========================================== */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #18191b;
+  scroll-behavior: smooth;
+  overflow-x: hidden;
+}
+
+.app {
+  background-color: #18191b;
+  min-height: 100vh;
+}
+
+/* ==========================================
+   2. Main Content (Full Hero on Home)
+   ========================================== */
+.mainContent {
+  padding-top: 0 !important;
+  margin-top: 0 !important;
+  box-sizing: border-box;
+}
+
+.mainContent.page-offset {
+  padding-top: 104px !important;
+  min-height: calc(100vh - 104px);
+  background-color: #f4f5f7;
+}
+
+@media (max-width: 960px) {
+  .mainContent.page-offset {
+    padding-top: 96px !important;
+    min-height: calc(100vh - 96px);
+  }
+}
+
+/* ==========================================
+   3. Auth & Cart Top Spacing
+   ========================================== */
+.auth-page,
+.auth-container,
+.cart-page,
+.cart-container {
+  margin-top: 12px;
+}
+
+/* ==========================================
+   Home Sections Spacing (Safe General Rules)
+   ========================================== */
+.mainContent:not(.page-offset) > div > section:first-child,
+.mainContent:not(.page-offset) > section:first-child {
+  margin-bottom: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+/* Push any section right after the hero away from its bottom edge */
+.mainContent:not(.page-offset) > div > section + section,
+.mainContent:not(.page-offset) > div > div + section,
+.mainContent:not(.page-offset) > div > section + div {
+  margin-top: 48px !important;
+}
