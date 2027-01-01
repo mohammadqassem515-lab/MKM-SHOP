@@ -5,7 +5,6 @@ const express = require('express');
 const cors = require('cors');
 const mysql = require('mysql2');
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
 require('dotenv').config();
 
 // ==========================================
@@ -46,20 +45,9 @@ db.connect((err) => {
 });
 
 // ==========================================
-// 4. Nodemailer Transport & Order Emails
+// 4. Resend Email API (Order Confirmation)
 // ==========================================
-const transporter =
-  process.env.MAIL_USER && process.env.MAIL_PASS
-    ? nodemailer.createTransport({
-        service: 'gmail',
-        auth: {
-          user: process.env.MAIL_USER,
-          pass: process.env.MAIL_PASS
-        }
-      })
-    : null;
-
-function sendOrderConfirmationEmail({
+async function sendOrderConfirmationEmail({
   orderId,
   customer_name,
   customer_email,
@@ -67,8 +55,8 @@ function sendOrderConfirmationEmail({
   total_amount,
   items
 }) {
-  if (!transporter) {
-    console.warn('MAIL_USER or MAIL_PASS not configured in .env; skipping email.');
+  if (!process.env.RESEND_API_KEY) {
+    console.warn('RESEND_API_KEY not configured; skipping email.');
     return;
   }
 
@@ -80,76 +68,84 @@ function sendOrderConfirmationEmail({
     )
   ];
 
-  const buildAndSend = (nameMap) => {
-    const itemsRows = items
-      .map((item) => {
-        const pid = Number(item.product_id || item.id);
-        const itemLabel = item.title || item.name || nameMap[pid] || `Product #${pid}`;
-        return `
-          <tr>
-            <td style="padding: 8px; border-bottom: 1px solid #e5e7eb;">${itemLabel}</td>
-            <td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: center;">${item.quantity}</td>
-            <td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: right;">$${Number(item.price).toFixed(2)}</td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    const mailOptions = {
-      from: `"MKM-SHOP" <${process.env.MAIL_USER}>`,
-      to: customer_email,
-      subject: `Order Confirmation #${orderId} - MKM-SHOP`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #232a34;">
-          <h2 style="color: #2c3545; border-bottom: 2px solid #c59b6d; padding-bottom: 8px;">
-            Thank you for your order, ${customer_name}!
-          </h2>
-          <p>Your order <strong>#${orderId}</strong> has been received and is currently being processed.</p>
-          <p><strong>Delivery Address:</strong> ${customer_address}</p>
-          <table style="width: 100%; border-collapse: collapse; margin: 16px 0;">
-            <thead>
-              <tr style="background-color: #f4f5f7; text-align: left;">
-                <th style="padding: 8px;">Item</th>
-                <th style="padding: 8px; text-align: center;">Qty</th>
-                <th style="padding: 8px; text-align: right;">Price</th>
-              </tr>
-            </thead>
-            <tbody>${itemsRows}</tbody>
-          </table>
-          <p style="font-size: 16px;">
-            <strong>Total Paid / Due:</strong> <span style="color: #c59b6d; font-weight: bold;">$${Number(total_amount).toFixed(2)}</span>
-          </p>
-          <p style="font-size: 13px; color: #6b7280;">MKM-SHOP Team</p>
-        </div>
-      `
-    };
-
-    transporter.sendMail(mailOptions, (mailErr, info) => {
-      if (mailErr) {
-        console.error('Failed to send confirmation email:', mailErr.message);
-      } else {
-        console.log('Confirmation email sent:', info.messageId);
-      }
+  const getNameMap = () =>
+    new Promise((resolve) => {
+      if (productIds.length === 0) return resolve({});
+      db.query('SELECT id, title FROM products WHERE id IN (?)', [productIds], (queryErr, rows) => {
+        if (queryErr) {
+          console.error('Could not fetch product titles for email:', queryErr.message);
+          return resolve({});
+        }
+        const nameMap = {};
+        rows.forEach((row) => {
+          nameMap[row.id] = row.title;
+        });
+        resolve(nameMap);
+      });
     });
-  };
 
-  if (productIds.length === 0) {
-    buildAndSend({});
-    return;
-  }
+  const nameMap = await getNameMap();
 
-  db.query('SELECT id, title FROM products WHERE id IN (?)', [productIds], (queryErr, rows) => {
-    if (queryErr) {
-      console.error('Could not fetch product titles for email:', queryErr.message);
-      buildAndSend({});
+  const itemsRows = items
+    .map((item) => {
+      const pid = Number(item.product_id || item.id);
+      const itemLabel = item.title || item.name || nameMap[pid] || `Product #${pid}`;
+      return `
+        <tr>
+          <td style="padding: 8px; border-bottom: 1px solid #e5e7eb;">${itemLabel}</td>
+          <td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: center;">${item.quantity}</td>
+          <td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: right;">$${Number(item.price).toFixed(2)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: process.env.MAIL_FROM || 'MKM-SHOP <onboarding@resend.dev>',
+        to: [customer_email],
+        subject: `Order Confirmation #${orderId} - MKM-SHOP`,
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #232a34;">
+            <h2 style="color: #2c3545; border-bottom: 2px solid #c59b6d; padding-bottom: 8px;">
+              Thank you for your order, ${customer_name}!
+            </h2>
+            <p>Your order <strong>#${orderId}</strong> has been received and is currently being processed.</p>
+            <p><strong>Delivery Address:</strong> ${customer_address}</p>
+            <table style="width: 100%; border-collapse: collapse; margin: 16px 0;">
+              <thead>
+                <tr style="background-color: #f4f5f7; text-align: left;">
+                  <th style="padding: 8px;">Item</th>
+                  <th style="padding: 8px; text-align: center;">Qty</th>
+                  <th style="padding: 8px; text-align: right;">Price</th>
+                </tr>
+              </thead>
+              <tbody>${itemsRows}</tbody>
+            </table>
+            <p style="font-size: 16px;">
+              <strong>Total Paid / Due:</strong> <span style="color: #c59b6d; font-weight: bold;">$${Number(total_amount).toFixed(2)}</span>
+            </p>
+            <p style="font-size: 13px; color: #6b7280;">MKM-SHOP Team</p>
+          </div>
+        `
+      })
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      console.error('Resend API error:', data);
       return;
     }
-    const nameMap = {};
-    rows.forEach((row) => {
-      nameMap[row.id] = row.title;
-    });
-    buildAndSend(nameMap);
-  });
+    console.log('Confirmation email sent via Resend:', data.id);
+  } catch (err) {
+    console.error('Failed to send confirmation email:', err.message);
+  }
 }
 
 // ==========================================
